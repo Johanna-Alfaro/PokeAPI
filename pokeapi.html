@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Pokédex</title>
+  <style>
+    body{
+      margin:0;
+      font-family: Arial, sans-serif;
+      background:#f6f8fb;
+      color:#222;
+      padding:20px;
+    }
+    h1{margin:0 0 10px;font-size:24px;}
+    .controls{
+      display:flex;
+      flex-wrap:wrap;
+      gap:10px;
+      margin-bottom:15px;
+    }
+    .search input{
+      padding:8px;
+      font-size:14px;
+      border:1px solid #ccc;
+      border-radius:6px;
+    }
+    .grid{
+      display:grid;
+      grid-template-columns:repeat(auto-fill,minmax(140px,1fr));
+      gap:12px;
+    }
+    .card{
+      background:#fff;
+      border:1px solid #ddd;
+      border-radius:8px;
+      padding:10px;
+      text-align:center;
+      transition:transform .2s, box-shadow .2s;
+    }
+    .card:hover{
+      transform:translateY(-4px);
+      box-shadow:0 4px 12px rgba(0,0,0,0.15);
+    }
+    .card img{
+      width:100px;
+      height:100px;
+      object-fit:contain;
+      cursor:pointer;
+    }
+    .poke-name{margin:6px 0 0;text-transform:capitalize;font-weight:bold;}
+    .poke-id{font-size:12px;color:#666;}
+    .pagination{
+      display:flex;
+      justify-content:center;
+      gap:8px;
+      margin-top:15px;
+    }
+    .btn{
+      padding:6px 10px;
+      border:1px solid #ccc;
+      border-radius:6px;
+      background:#fff;
+      cursor:pointer;
+    }
+    .btn:disabled{opacity:0.5;cursor:not-allowed}
+    #loader{text-align:center;margin:20px 0;}
+  </style>
+</head>
+<body>
+  <h1>Pokédex</h1>
+
+  <div class="controls">
+    <div class="search">
+      <input id="searchInput" type="search" placeholder="Buscar por nombre..." />
+      <button id="clearSearch" class="btn" style="display:none">Limpiar</button>
+    </div>
+    <select id="perPageSelect">
+      <option value="12">12 / página</option>
+      <option value="20" selected>20 / página</option>
+      <option value="40">40 / página</option>
+    </select>
+  </div>
+
+  <div id="grid" class="grid"></div>
+  <div id="loader" style="display:none">Cargando...</div>
+
+  <div class="pagination">
+    <button id="firstBtn" class="btn">Primera</button>
+    <button id="prevBtn" class="btn">Anterior</button>
+    <span id="pageInfo"></span>
+    <button id="nextBtn" class="btn">Siguiente</button>
+    <button id="lastBtn" class="btn">Última</button>
+  </div>
+
+  <script>
+    const API_BASE = 'https://pokeapi.co/api/v2';
+    let currentPage = 1;
+    let perPage = 20;
+    let totalCount = 0;
+    let totalPages = 1;
+    let allNames = null;
+
+    const grid = document.getElementById('grid');
+    const loader = document.getElementById('loader');
+    const pageInfo = document.getElementById('pageInfo');
+    const searchInput = document.getElementById('searchInput');
+    const clearSearch = document.getElementById('clearSearch');
+
+    document.getElementById('perPageSelect').addEventListener('change', e=>{
+      perPage=parseInt(e.target.value,10);
+      currentPage=1;
+      load();
+    });
+    document.getElementById('nextBtn').addEventListener('click', ()=>{if(currentPage<totalPages){currentPage++;load();}});
+    document.getElementById('prevBtn').addEventListener('click', ()=>{if(currentPage>1){currentPage--;load();}});
+    document.getElementById('firstBtn').addEventListener('click', ()=>{currentPage=1;load();});
+    document.getElementById('lastBtn').addEventListener('click', ()=>{currentPage=totalPages;load();});
+    clearSearch.addEventListener('click', ()=>{searchInput.value='';clearSearch.style.display='none';currentPage=1;load();});
+
+    function setLoading(b){
+      loader.style.display=b?'':'none';
+      grid.style.display=b?'none':'grid';
+    }
+
+    async function ensureAllNames(){
+      if(allNames) return allNames;
+      const res=await fetch(`${API_BASE}/pokemon?limit=100000&offset=0`);
+      const data=await res.json();
+      allNames=data.results;
+      totalCount=data.count;
+      return allNames;
+    }
+
+    async function fetchPage(page,per){
+      const offset=(page-1)*per;
+      const res=await fetch(`${API_BASE}/pokemon?limit=${per}&offset=${offset}`);
+      const data=await res.json();
+      totalCount=data.count;
+      totalPages=Math.ceil(totalCount/per);
+      const details=await Promise.all(data.results.map(r=>fetch(r.url).then(s=>s.json())));
+      return details.map(d=>({
+        id:d.id,
+        name:d.name,
+        sprite:d.sprites.other['official-artwork'].front_default||d.sprites.front_default
+      }));
+    }
+
+    function render(pokemons){
+      grid.innerHTML='';
+      if(!pokemons.length){grid.innerHTML='<p>No se encontraron Pokémon.</p>';return;}
+      for(const p of pokemons){
+        const card=document.createElement('div');
+        card.className='card';
+        const img=document.createElement('img');
+        img.src=p.sprite;
+        img.alt=p.name;
+        img.addEventListener('click',()=>{window.open(p.sprite,'_blank')});
+        card.appendChild(img);
+        card.innerHTML+=`<div class="poke-name">${p.name}</div><div class="poke-id">#${String(p.id).padStart(3,'0')}</div>`;
+        grid.appendChild(card);
+      }
+    }
+
+    async function load(){
+      const q=searchInput.value.trim().toLowerCase();
+      setLoading(true);
+      try{
+        if(!q){
+          const data=await fetchPage(currentPage,perPage);
+          render(data);
+          pageInfo.textContent=`Página ${currentPage} de ${totalPages}`;
+          clearSearch.style.display='none';
+        }else{
+          const names=await ensureAllNames();
+          const matches=names.filter(n=>n.name.includes(q));
+          totalPages=Math.ceil(matches.length/perPage)||1;
+          if(currentPage>totalPages) currentPage=1;
+          const slice=matches.slice((currentPage-1)*perPage,currentPage*perPage);
+          const details=await Promise.all(slice.map(m=>fetch(m.url).then(r=>r.json())));
+          const pokemons=details.map(d=>({id:d.id,name:d.name,sprite:d.sprites.other['official-artwork'].front_default||d.sprites.front_default}));
+          render(pokemons);
+          pageInfo.textContent=`${matches.length} resultados — página ${currentPage} de ${totalPages}`;
+          clearSearch.style.display='';
+        }
+      }catch(e){grid.innerHTML='<p>Error al cargar.</p>';}
+      finally{setLoading(false);}
+    }
+
+    searchInput.addEventListener('input',()=>{currentPage=1;load();});
+    load();
+  </script>
+</body>
+</html>
